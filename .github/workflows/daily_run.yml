@@ -1,0 +1,50 @@
+name: Daily county lead pipeline
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: county-leads
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Chromium for Playwright
+        run: playwright install chromium --with-deps
+
+      - name: Run the pipeline
+        env:
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
+          GCP_KEY: ${{ secrets.GCP_KEY }}
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          PORTAL_URL: ${{ vars.PORTAL_URL || 'https://vmatrix1.brevardclerk.us/beca/CaseType_Search.cfm' }}
+          PORTAL_MODE: ${{ vars.PORTAL_MODE || 'beca_case_type' }}
+          RECORD_ROW_SELECTOR: ${{ vars.RECORD_ROW_SELECTOR || 'tr' }}
+          CASE_NUMBER_SELECTOR: ${{ vars.CASE_NUMBER_SELECTOR || 'td:nth-child(1)' }}
+          DATE_SELECTOR: ${{ vars.DATE_SELECTOR || 'td:nth-child(2)' }}
+          DETAIL_LINK_SELECTOR: ${{ vars.DETAIL_LINK_SELECTOR || 'a' }}
+          SHEET_NAME: ${{ vars.SHEET_NAME || 'Leads' }}
+          WINDOW_HOURS: ${{ vars.WINDOW_HOURS || '48' }}
+          MAX_RECORDS: ${{ vars.MAX_RECORDS || '100' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          LOG_LEVEL: ${{ vars.LOG_LEVEL || 'INFO' }}
+        run: python main.py
