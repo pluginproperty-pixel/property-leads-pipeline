@@ -1,0 +1,6 @@
+playwright
+beautifulsoup4
+google-generativeai
+gspread
+oauth2client
+python-dotenv
