@@ -33,9 +33,9 @@ jobs:
 
       - name: Run the pipeline
         env:
-          GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
-          GCP_KEY: ${{ secrets.GCP_KEY }}
-          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GEMINI_KEY: ${{ secrets.GEMINI_KEY || secrets.GEMINI }}
+          GCP_KEY: ${{ secrets.GCP_KEY || secrets.GCP }}
+          SHEET_ID: ${{ secrets.SHEET_ID || secrets.SHEET }}
           COUNTIES: ${{ vars.COUNTIES || '' }}
           EXCLUDE_COUNTIES: ${{ vars.EXCLUDE_COUNTIES || '' }}
           ALLOW_RESTRICTED_COUNTIES: ${{ vars.ALLOW_RESTRICTED_COUNTIES || 'true' }}
