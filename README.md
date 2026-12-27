@@ -1,64 +1,68 @@
 # County Lead Pipeline
 
-A free-to-run, serverless pipeline that pulls fresh US county probate / tax-lien records, cleans them with Gemini, and appends only new leads to a Google Sheet. It runs every night from GitHub Actions, so your laptop in South Africa can be asleep.
+A free-to-run, serverless pipeline that checks all **67 Florida counties** for probate filings from the last **7 days (168 hours)**, cleans them with Gemini Flash, and appends only new leads to a Google Sheet. It runs every night from GitHub Actions, so your laptop in South Africa can be asleep.
 
 ```mermaid
 flowchart LR
-    A[County portal] -->|Playwright, US runner| B[scraper.py]
-    B -->|rows filed in last 48h| C[parser.py]
+    A[67 FL county portals] -->|Playwright, US runner| B[scraper.py]
+    B -->|rows filed in last 168h| C[parser.py]
     C -->|Gemini Flash, structured JSON| D[sheets.py]
-    D -->|dedupe by Case_Number| E[(Google Sheet)]
-    E -->|Gumroad member link| F[US investors]
-    F -->|USD subscription| G[Wise / PayPal to SA bank]
+    D -->|dedupe by County + Case_Number| E[(Google Sheet)]
+    E -->|Ko-fi member link| F[US investors]
+    F -->|USD subscription| G[PayPal to SA bank]
 ```
 
 ## What is in the box
 
 | File | Job |
 | --- | --- |
-| `scraper.py` | Opens the county listing page, keeps records filed in the last 48 hours, reads each detail page. |
-| `parser.py` | Sends page text to Gemini Flash and gets back clean JSON. |
-| `sheets.py` | Writes new leads to Google Sheets, skipping case numbers already there. |
-| `main.py` | Runs the three steps in order, with logging and a clear failure exit. |
-| `.github/workflows/daily_run.yml` | Nightly cron at 04:00 UTC (06:00 SAST) plus a manual "Run workflow" button. |
+| `counties.json` | Registry of all 67 Florida counties, with the official clerk search link, adapter type, and commercial-restriction flag. |
+| `scraper.py` | Opens each county portal in parallel, keeps records filed in the last `WINDOW_HOURS`, reads each detail page, and isolates failures so one bad portal cannot stop the run. |
+| `parser.py` | Sends page text to Gemini Flash (new `google-genai` SDK) and gets back clean JSON. |
+| `sheets.py` | Migrates the original sheet to the multi-county schema, writes new leads to `Leads`, skips `(County, Case_Number)` pairs already there, and publishes a per-county health snapshot on `County_Status`. |
+| `main.py` | Runs scrape → parse → dedupe → append, with logging. |
+| `.github/workflows/daily_run.yml` | Nightly cron at 07:00 UTC (09:00 SAST) plus a manual **Run workflow** button. |
 | `.env.example` | Every setting you can tune, with safe defaults. |
 
-**Sheet columns:** `Filing_Date`, `Case_Number`, `Owner_Name`, `Property_Address`, `Est_Debt_Value`, `Source_URL`, `Scraped_At`.
+**Sheet columns:** `Filing_Date`, `County`, `Case_Number`, `Owner_Name`, `Property_Address`, `Est_Debt_Value`, `Source_URL`, `Scraped_At`.
 
-## 1. Fill in the placeholder first
+**County health:** the `County_Status` tab shows `ok`, `no_rows`, `blocked`, `unreachable`, or `error` for each of the 67 counties on every run. Some county portals (notably the 30 CiviTek OCRS sites) refuse connections from non-US IPs; those show up as `unreachable` or `error` and are retried on the GitHub-runner IP each night. Brevard's BECA portal is verified working and currently supplies real rows.
 
-The default is **Brevard County, FL probate (BECA)**, verified live at `https://vmatrix1.brevardclerk.us/beca/CaseType_Search.cfm` with `PORTAL_MODE=beca_case_type`. To target another county, update `PORTAL_URL` (in `.env` locally and as the `PORTAL_URL` repository variable in GitHub) and teach the scraper how that page is built:
+## 1. Choose counties and window
 
-| Setting | What it means | Typical starting value |
+All 67 counties run by default. To narrow a run, set `COUNTIES` or `EXCLUDE_COUNTIES` (comma-separated county names) in `.env` locally or as **Variables** in GitHub → Settings → Secrets and variables → Actions.
+
+| Setting | Default | What it means |
 | --- | --- | --- |
-| `RECORD_ROW_SELECTOR` | CSS selector for one record on the list page | `tr` |
-| `CASE_NUMBER_SELECTOR` | Selector for the case number inside a row | `td:nth-child(1)` |
-| `DATE_SELECTOR` | Selector for the filing date inside a row | `td:nth-child(2)` |
-| `DETAIL_LINK_SELECTOR` | Selector for the link to the full record | `a` |
+| `WINDOW_HOURS` | `168` | How far back to look for filings (168 = 7 days). |
+| `COUNTY_WORKERS` | `4` | How many county portals to open at once. |
+| `MAX_RECORDS` | `100` | Cap on candidate rows per run. |
+| `ALLOW_RESTRICTED_COUNTIES` | `true` | Include counties whose terms restrict commercial reuse; review their terms before selling their data. |
+| `COUNTIES` / `EXCLUDE_COUNTIES` | empty | Optional county filters. |
 
-CSS selectors are just short addresses for parts of a web page. Open the portal in your browser, right-click a record row, choose **Inspect**, and copy the element's class or tag. Change one selector at a time and run `python main.py` to test. If the county prints dates in an unusual format, add that format to `DATE_FORMATS` in `scraper.py`.
+CSS selectors (`RECORD_ROW_SELECTOR`, `CASE_NUMBER_SELECTOR`, `DATE_SELECTOR`, `DETAIL_LINK_SELECTOR`) still let you teach the generic adapter how a custom portal is laid out: open the portal, right-click a record row, choose **Inspect**, and copy the element's class or tag.
 
 ## 2. Free credentials
 
 **Gemini API (free tier)**
 1. Go to [Google AI Studio](https://aistudio.google.com/app/apikey) and create an API key.
 2. Save it as the GitHub secret `GEMINI_KEY`.
-3. Leave `GEMINI_MODEL` at `gemini-3.5-flash-lite` (verified working on the free tier). If Google renames the flash model, set the `GEMINI_MODEL` variable to the new name. No code change needed.
+3. `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite` (verified on the free tier). Google may rename flash models; change the `GEMINI_MODEL` variable if needed, no code change.
 
 **Google Cloud service account (free tier)**
 1. In Google Cloud, enable the **Google Sheets API** and **Google Drive API** for a project.
 2. Create a **Service account**, then create and download its JSON key.
 3. Create the Google Sheet, copy its ID from the URL, and save it as the GitHub secret `SHEET_ID`.
-4. Share the sheet with the service account's email address (the one ending in `.iam.gserviceaccount.com`) and give it **Editor** access. Skipping this step is the usual cause of "Permission denied".
+4. Share the sheet with the service account's email address (ending in `.iam.gserviceaccount.com`) and give it **Editor** access. Skipping this step is the usual cause of "Permission denied".
 5. Paste the whole JSON key as one line into the GitHub secret `GCP_KEY`. For local runs, set `GCP_KEY=@C:/path/to/service-account.json` (or point `GOOGLE_APPLICATION_CREDENTIALS` at the file).
 
 **Secrets and variables in GitHub:** Settings → Secrets and variables → Actions. The three secrets are `GEMINI_KEY`, `GCP_KEY`, `SHEET_ID`. Everything else goes under **Variables**.
 
 ## 3. Run it
 
-**On GitHub:** push the repo, then click **Actions → Daily county lead pipeline → Run workflow**. Check the log for `Pipeline done: N new leads written`.
+**On GitHub:** push the repo, then click **Actions → Daily county lead pipeline → Run workflow**. Check the log for `Pipeline complete: 67 counties, N leads appended`.
 
-**Locally:**
+**Locally (Python 3.11+):**
 ```powershell
 pip install -r requirements.txt
 playwright install chromium
@@ -68,38 +72,36 @@ Get-Content .env | ForEach-Object { if ($_ -match '^([^=#]+)=(.*)$') { [Environm
 python main.py
 ```
 
-The workflow installs Chromium with `--with-deps`; do the same in GitHub, not on your own machine, unless you enjoy installing system libraries.
+`requirements.txt` installs `google-genai` (the SDK that provides `google.genai`), `playwright`, `beautifulsoup4`, `gspread`, `python-dotenv`, and `oauth2client`.
 
 ## 4. Cost
 
-Zero dollars inside the free tiers: GitHub Actions public repos, Google Sheets, and Gemini's free quota. The scraper sleeps 200 ms between detail pages (`REQUEST_DELAY_MS`) and sends at most `MAX_RECORDS` rows per run. Keep those modest and be polite to the county server.
-
-This uses Google's `google-generativeai` SDK as requested. It is the older client but still works for Flash models. If you move to Google's newer SDK, only `parser.py` needs editing.
+Zero dollars inside the free tiers: GitHub Actions public repos, Google Sheets, and Gemini's free quota. The scraper sleeps `REQUEST_DELAY_MS` between detail pages and sends at most `MAX_RECORDS` rows per run. Keep those modest and be polite to county servers.
 
 ## 5. Turning it into USD income
 
-**Gate the sheet with Gumroad**
-1. Publish the product in Gumroad as a **subscription** (e.g. $99 / $149 / $299 per month: starter, county pack, all-counties).
-2. Set the delivery content to a private link or page that explains how to request access.
-3. Give each paying subscriber access to a **view-only** copy of the sheet, or a separate sheet per tier. Keep your master sheet private and hand out a filtered view so nobody can edit or delete rows.
-4. Put the Gumroad checkout link in your outreach email and on a simple landing page.
+**Gate the sheet with Ko-fi**
+1. Ko-fi page: `ko-fi.com/joelkay`, currency **USD**, PayPal connected, membership mode set to **Membership tiers**.
+2. Live tiers: `One county` ($99/mo), `Three` ($149/mo), `All in one` ($299/mo). Direct link: `ko-fi.com/joelkay/tiers`.
+3. Share the master sheet as **Anyone with the link → Viewer** so nightly pipeline rows stay live and buyers cannot edit anything. Your GCP service account keeps **Editor** access.
+4. Put that view-only link in the supporter-only post **Brevard FL Probate Leads - View-Only Sheet** (audience: `One county` and higher), and in each tier's **Welcome Message** as a backup because buyers need a free Ko-fi account to unlock posts.
+5. Ko-fi takes 5% of memberships, plus PayPal's processing and USD-to-ZAR conversion fees.
 
 **Get paid into a South African bank**
-1. Create a Wise or PayPal Business account in your own name and add it as Gumroad's payout method. Gumroad pays in USD on its schedule.
-2. With Wise, hold USD and convert to ZAR when the rate suits you, then withdraw to your SA bank account. With PayPal, withdraw USD to your linked bank or use PayPal's conversion to ZAR.
-3. Compare the two: Wise usually wins on exchange rate, PayPal wins on familiarity. Check current fees before committing, and keep records for SARS. A tax professional is worth one coffee and a short conversation.
+1. Withdraw USD from PayPal to your linked South African bank account, or hold USD and convert when the rate suits you. Keep records for SARS; a tax professional is worth one coffee and a short conversation.
+2. **Honesty note:** only Brevard has verified rows so far, while all 67 counties are configured. Sell the counties that actually have fresh data, and upgrade tier descriptions as more portals start returning rows.
 
-**Pricing tip:** sell the *freshness*, not the raw data. "Filed in the last 48 hours" is the part county PDFs do not give a wholesaler for free.
+**Pricing tip:** sell the *freshness*, not the raw data. "Filed in the last 7 days" is the part county PDFs do not give a wholesaler for free.
 
 ## 6. Cold outreach email template
 
-> **Subject:** Fresh {{County}} probate leads, filed in the last 48 hours
+> **Subject:** Fresh {{County}} FL probate leads, filed in the last 7 days
 >
 > Hi {{First name}},
 >
-> I pull new probate and tax-lien filings from {{County}} every morning and send the clean ones to a small group of wholesalers.
+> I pull new probate filings from {{County}} County, Florida every morning and send the clean ones to a small group of wholesalers.
 >
-> Each lead has the filing date, case number, owner name, property address and an estimated debt value, with a link back to the county record. Nothing is recycled from old lists: if it was filed yesterday, it is in today's sheet.
+> Each lead has the filing date, county, case number, owner name, property address and an estimated debt value, with a link back to the county record. Nothing is recycled from old lists: if it was filed this week, it is in today's sheet.
 >
 > I have room for a few more subscribers at ${{price}}/month. Reply "send me a sample" and I'll share five recent {{County}} leads so you can judge the quality yourself.
 >
@@ -110,4 +112,4 @@ Keep it short, name one county, and never paste dozens of leads into the email. 
 
 ## Good practice
 
-Use only public records, respect the county site's `robots.txt` and terms, and don't hammer the server. This code is a tool for organising public data, not a bypass for logins or paywalls. If a county blocks automated access, pick a county with an open portal instead of working around the block.
+Use only public records, respect each county site's `robots.txt` and terms, and don't hammer the server. This code is a tool for organising public data, not a bypass for logins or paywalls. If a county blocks automated access, pick a county with an open portal instead of working around the block.
