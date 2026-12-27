@@ -1,4 +1,4 @@
-"""Nightly orchestration: scrape -> parse -> dedupe -> append.
+"""Nightly multi-county orchestration: scrape -> parse -> dedupe -> append.
 
 Designed for GitHub Actions, but runs locally too as long as the environment
 variables in .env.example are set.
@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import logging
 import os
-import sys
-from datetime import datetime, timezone
+
+from dotenv import load_dotenv
 
 import parser as lead_parser
 import scraper
 import sheets
+from scraper import CountyStatus
 
 logger = logging.getLogger("leads")
 
@@ -33,32 +34,39 @@ def _require(*names: str) -> None:
 
 
 def run() -> None:
+    load_dotenv()
     _configure_logging()
-    _require("PORTAL_URL", "GEMINI_KEY", "GCP_KEY", "SHEET_ID")
+    _require("GEMINI_KEY", "GCP_KEY", "SHEET_ID")
 
-    logger.info("Pipeline start")
-    raw = scraper.scrape()
+    logger.info("Multi-county pipeline start")
+    counties = scraper.load_counties()
+    raw, statuses = scraper.scrape_all(counties)
     logger.info("Scraped %d candidate records", len(raw))
-    if not raw:
-        logger.info("No fresh records; nothing to do")
-        return
 
-    leads = lead_parser.parse_records(raw)
-    logger.info("Parsed %d leads", len(leads))
-    if not leads:
-        return
+    by_county: dict[str, list[CountyStatus]] = {}
+    for status in statuses:
+        by_county.setdefault(status.county, []).append(status)
 
-    stamp = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-    for lead in leads:
-        lead.setdefault("Scraped_At", stamp)
+    leads: list[dict[str, str]] = []
+    if raw:
+        try:
+            leads = lead_parser.parse_records(raw)
+        except Exception as exc:
+            logger.error("Gemini parsing failed: %s", exc)
+            for status in statuses:
+                if status.state == "ok":
+                    status.state = "parse_error"
+                    status.detail = f"Gemini: {str(exc)[:200]}"
+        logger.info("Parsed %d leads", len(leads))
 
-    added = sheets.append_leads(leads)
-    logger.info("Pipeline done: %d new leads written", added)
+    written = sheets.append_leads(leads)
+    sheets.write_status(statuses)
+
+    counts: dict[str, int] = {}
+    for status in statuses:
+        counts[status.state] = counts.get(status.state, 0) + 1
+    logger.info("Pipeline complete: %d counties, %d leads appended, states=%s", len(statuses), written, counts)
 
 
 if __name__ == "__main__":
-    try:
-        run()
-    except Exception as exc:
-        logger.exception("Pipeline failed: %s", exc)
-        sys.exit(1)
+    run()

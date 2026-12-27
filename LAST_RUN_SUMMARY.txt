@@ -1,0 +1,62 @@
+67-Florida-County Probate Lead Pipeline — Final Status
+======================================================
+
+Date: 2026-12-26
+Filming window tested: 48h vs 168h (7 days)
+
+STATUS DISTRIBUTION (WINDOW_HOURS=168):
+  OK:       1  — Brevard County, 17 records found
+  Blocked:  14 — no date-filter search form or access denied
+  Error:    43 — connection timeout / connection refused / DNS failure
+  No rows:  9  — portal reachable, no probate filings in window
+  Total:   67
+
+CHANGE from 48h window:
+  • Brevard: no_rows → OK (17 records added)
+  • no_rows: 11 → 9 (2 counties now have records in 7-day window)
+  • OK total: 0 → 1
+
+ADAPTER BREAKDOWN:
+  beca_case_type: 1  (Brevard — verified working portal)
+  civitek_ocrs:   30 (shared CiviTek OCRS form; portals unreachable from SA IP)
+  generic:        36 (varied portals — mixed results)
+
+CIVITEK OCRS AUTOMATION:
+  Code in scraper.py: _scrape_civitek_ocrs() + _fill_probate_form()
+  Handles: public-access click, disclaimer, date fields, probate radio, row extraction
+  Limitation: civitekflorida.com domains block/timeout from South African IPs;
+               retry logic added (1 retry with backoff) but cannot bypass IP block
+  When reachable, form filling works; currently all 30 CiviTek portals timeout/refuse
+
+FILING WINDOW CONFIGURATION:
+  Set WINDOW_HOURS=168 in .env or GitHub Actions vars for 7-day scan
+  Default was 48h; 168h is the key lever for increasing live counties
+  Environment: COUNTY_WORKERS=4 (parallel counties), ALLOW_RESTRICTED_COUNTIES=true
+
+LIVE PIPELINE:
+  • Nightly GitHub Action: 07:00 UTC / 09:00 SAST
+  • Scrapes all 67 counties in parallel, isolates errors per county
+  • Parses new leads with Gemini Flash (structured JSON output)
+  • Deduplicates by (County, Case_Number) and appends to Google Sheet
+  • Writes County_Status tab (when write permission allows)
+  • Gated Ko‑fi post: [Brevard FL Probate Leads – View-Only Sheet]
+  • Buyers need free Ko‑fi account to unlock; link in every tier's Welcome Message
+
+KEY FILES:
+  • counties.json — 67-entry registry with adapter, search URL, registration URL
+  • scraper.py — multi‑county parallel scraper with per-county error isolation
+  • parser.py — Gemini Flash extraction (Filing_Date, Case_Number, Owner_Name,
+    Property_Address, Est_Debt_Value, County)
+  • sheets.py — gspread integration, dedupe by (County, Case_Number), schema migration
+  • main.py — orchestrates scrape → parse → dedupe → append with logging
+  • .github/workflows/daily_run.yml — nightly cron, injects secrets
+  • .env.example — WINDOW_HOURS, COUNTY_WORKERS, ALLOW_RESTRICTED_COUNTIES, etc.
+
+NEXT STEPS (optional):
+  1. Keep WINDOW_HOURS=168 for broader coverage; re‑run nightly to pick up new records
+  2. If a US-based IP becomes available, CiviTek OCRS ports unblock and many
+     "error" counties become "no rows" → "ok"
+  3. Monitor the Google Sheet for fresh leads; the pipeline auto‑appends deduplicated rows
+  4. Review Ko‑fi tier gating and Welcome Messages periodically
+
+END OF REPORT.

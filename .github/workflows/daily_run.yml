@@ -2,7 +2,7 @@ name: Daily county lead pipeline
 
 on:
   schedule:
-    - cron: "0 7 * * *"
+    - cron: "0 7 * * *"   # 07:00 UTC = 09:00 SAST
   workflow_dispatch:
 
 concurrency:
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -36,14 +36,13 @@ jobs:
           GEMINI_KEY: ${{ secrets.GEMINI_KEY }}
           GCP_KEY: ${{ secrets.GCP_KEY }}
           SHEET_ID: ${{ secrets.SHEET_ID }}
-          PORTAL_URL: ${{ vars.PORTAL_URL || 'https://vmatrix1.brevardclerk.us/beca/CaseType_Search.cfm' }}
-          PORTAL_MODE: ${{ vars.PORTAL_MODE || 'beca_case_type' }}
-          RECORD_ROW_SELECTOR: ${{ vars.RECORD_ROW_SELECTOR || 'tr' }}
-          CASE_NUMBER_SELECTOR: ${{ vars.CASE_NUMBER_SELECTOR || 'td:nth-child(1)' }}
-          DATE_SELECTOR: ${{ vars.DATE_SELECTOR || 'td:nth-child(2)' }}
-          DETAIL_LINK_SELECTOR: ${{ vars.DETAIL_LINK_SELECTOR || 'a' }}
+          COUNTIES: ${{ vars.COUNTIES || '' }}
+          EXCLUDE_COUNTIES: ${{ vars.EXCLUDE_COUNTIES || '' }}
+          ALLOW_RESTRICTED_COUNTIES: ${{ vars.ALLOW_RESTRICTED_COUNTIES || 'true' }}
+          COUNTY_WORKERS: ${{ vars.COUNTY_WORKERS || '4' }}
           SHEET_NAME: ${{ vars.SHEET_NAME || 'Leads' }}
-          WINDOW_HOURS: ${{ vars.WINDOW_HOURS || '48' }}
+          STATUS_SHEET_NAME: ${{ vars.STATUS_SHEET_NAME || 'County_Status' }}
+          WINDOW_HOURS: ${{ vars.WINDOW_HOURS || '168' }}
           MAX_RECORDS: ${{ vars.MAX_RECORDS || '100' }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
           LOG_LEVEL: ${{ vars.LOG_LEVEL || 'INFO' }}
